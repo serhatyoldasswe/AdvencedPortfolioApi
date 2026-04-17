@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SY Trading | Terminal</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <style>
+        body {
+            background-color: #0f111a;
+            color: #ffffff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        .card {
+            background-color: #1a1d2b;
+            border: 1px solid #2d324d;
+            border-radius: 12px;
+            color: #ffffff;
+        }
+
+        /* Tablo yazılarının görünür olması için özel ayarlar */
+        .table-dark {
+            --bs-table-bg: transparent;
+            color: #ffffff;
+        }
+
+            .table-dark th, .table-dark td {
+                border-color: #2d324d;
+                color: #ffffff !important;
+            }
+
+        .price-up {
+            color: #00e676 !important;
+            font-weight: bold;
+        }
+
+        .price-down {
+            color: #ff1744 !important;
+            font-weight: bold;
+        }
+
+        .btn-buy {
+            background-color: #00ff88;
+            color: #000;
+            font-weight: bold;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 250px;
+            width: 100%;
+        }
+
+        /* Tıklanabilir hisse isimleri için tasarım */
+        .clickable-symbol {
+            cursor: pointer;
+            color: #29b6f6 !important;
+            text-decoration: underline;
+            transition: 0.3s;
+        }
+
+            .clickable-symbol:hover {
+                color: #00ff88 !important;
+            }
+    </style>
+</head>
+<body class="p-4">
+
+    <div class="container-fluid">
+        <header class="d-flex justify-content-between align-items-center mb-4">
+            <h2 class="m-0">⚡ <span style="color: #00ff88;">SY</span> Trading</h2>
+            <div id="marketStatus" class="badge p-2">Piyasa Durumu Yükleniyor...</div>
+        </header>
+
+        <div class="row g-4">
+            <div class="col-lg-7">
+                <div class="card shadow p-3">
+                    <h5 class="mb-3 text-white">📊 Canlı İzleme Listesi</h5>
+                    <table class="table table-dark table-hover align-middle">
+                        <thead><tr><th>Sembol</th><th>Tür</th><th>Fiyat</th><th>İşlem</th></tr></thead>
+                        <tbody id="marketTable"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="col-lg-5">
+                <div class="card shadow p-3 mb-4">
+                    <h5 class="mb-3 text-white">🍩 Portföy Dağılımı</h5>
+                    <div class="chart-container">
+                        <canvas id="portfolioChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="card shadow p-3">
+                    <h5 class="mb-3 text-white">💼 Varlıklarım & Kâr/Zarar</h5>
+                    <div class="table-responsive">
+                        <table class="table table-dark table-sm align-middle">
+                            <thead><tr><th>Sembol</th><th>Miktar</th><th>K/Z</th><th>İşlem</th></tr></thead>
+                            <tbody id="portfolioTable"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="aiModal" tabindex="-1" data-bs-theme="dark">
+        <div class="modal-dialog">
+            <div class="modal-content bg-dark text-white" style="border: 1px solid #2d324d;">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title">🤖 SY Yapay Zeka Analizi: <strong id="aiSymbol" class="text-info"></strong></h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body" id="aiText" style="line-height: 1.6;">
+                    Analiz yükleniyor, lütfen bekleyin...
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = "/api/Investment";
+        let previousPrices = {};
+        let myChart = null;
+
+        window.onload = () => {
+            updateMarketStatus();
+            loadAll();
+            setInterval(loadAll, 4000);
+        };
+
+        function updateMarketStatus() {
+            const now = new Date();
+            const isWeekend = now.getDay() === 0 || now.getDay() === 6;
+            const isWorkingHours = now.getHours() >= 10 && now.getHours() < 18;
+            const statusBadge = document.getElementById('marketStatus');
+
+            if (!isWeekend && isWorkingHours) {
+                statusBadge.innerText = "Borsa Açık";
+                statusBadge.className = "badge bg-success p-2";
+            } else {
+                statusBadge.innerText = "Borsa Kapalı (Kripto/Maden Aktif)";
+                statusBadge.className = "badge bg-warning text-dark p-2";
+            }
+        }
+
+        async function loadAll() {
+            const marketRes = await fetch(`${API_BASE}/market`);
+            const marketData = await marketRes.json();
+
+            const portfolioRes = await fetch(`${API_BASE}/portfolio`);
+            const portfolioData = await portfolioRes.json();
+
+            renderMarket(marketData);
+            renderPortfolio(portfolioData, marketData);
+            renderChart(portfolioData, marketData);
+        }
+
+        function renderMarket(data) {
+            let html = '';
+            data.forEach(item => {
+                let priceClass = '';
+                let arrow = '';
+
+                if (previousPrices[item.symbol]) {
+                    if (item.currentPrice > previousPrices[item.symbol]) { priceClass = 'price-up'; arrow = '▲'; }
+                    else if (item.currentPrice < previousPrices[item.symbol]) { priceClass = 'price-down'; arrow = '▼'; }
+                }
+                previousPrices[item.symbol] = item.currentPrice;
+
+                // Sembollere tıklanabilirlik eklendi ve openAi fonksiyonuna bağlandı
+                html += `<tr>
+                            <td><span class="clickable-symbol" onclick="openAi('${item.symbol}')">${item.symbol}</span></td>
+                            <td><small class="text-secondary">${item.assetType}</small></td>
+                            <td class="${priceClass}">${item.currentPrice.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} ₺ ${arrow}</td>
+                            <td><button class="btn btn-sm btn-buy" onclick="buy('${item.symbol}', ${item.currentPrice})">AL</button></td>
+                        </tr>`;
+            });
+            document.getElementById('marketTable').innerHTML = html;
+        }
+
+        function renderPortfolio(portfolio, market) {
+            let html = '';
+            portfolio.forEach(p => {
+                const currentAsset = market.find(m => m.symbol === p.symbol);
+                if (!currentAsset) return;
+
+                const currentValue = p.quantity * currentAsset.currentPrice;
+                const costValue = p.quantity * p.buyPrice;
+                const profitLoss = currentValue - costValue;
+                const plPercent = ((currentValue - costValue) / costValue) * 100;
+                const plClass = profitLoss >= 0 ? 'text-success' : 'text-danger';
+                const sign = profitLoss >= 0 ? '+' : '';
+
+                html += `<tr>
+                            <td><strong>${p.symbol}</strong></td>
+                            <td>${p.quantity}</td>
+                            <td class="${plClass}">${sign}${profitLoss.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} ₺<br><small>${sign}%${plPercent.toFixed(2)}</small></td>
+                            <td><button class="btn btn-sm btn-outline-danger" onclick="sell(${p.id})">SAT</button></td>
+                        </tr>`;
+            });
+            document.getElementById('portfolioTable').innerHTML = html;
+        }
+
+        function renderChart(portfolio, market) {
+            const ctx = document.getElementById('portfolioChart').getContext('2d');
+            const dataMap = {};
+
+            portfolio.forEach(p => {
+                const currentAsset = market.find(m => m.symbol === p.symbol);
+                if (currentAsset) {
+                    const value = p.quantity * currentAsset.currentPrice;
+                    dataMap[p.symbol] = (dataMap[p.symbol] || 0) + value;
+                }
+            });
+
+            const labels = Object.keys(dataMap);
+            const values = Object.values(dataMap);
+
+            if (myChart) myChart.destroy();
+
+            if (labels.length === 0) return; // Portföy boşsa çizme
+
+            myChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: values,
+                        backgroundColor: ['#00ff88', '#29b6f6', '#ffeb3b', '#ff5722', '#e91e63', '#9c27b0', '#ff9800'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'right', labels: { color: '#ffffff' } }
+                    }
+                }
+            });
+        }
+
+        async function buy(symbol, price) {
+            let qty = prompt(`${symbol} için alım miktarı:`, "10");
+            if (qty && !isNaN(qty)) {
+                await fetch(`${API_BASE}/buy`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ symbol: symbol, quantity: parseFloat(qty), buyPrice: price })
+                });
+                loadAll();
+            }
+        }
+
+        async function sell(id) {
+            if (confirm("Satış işlemini onaylıyor musunuz?")) {
+                await fetch(`${API_BASE}/sell/${id}`, { method: 'DELETE' });
+                loadAll();
+            }
+        }
+
+        // YAPAY ZEKA FONKSİYONU
+        async function openAi(symbol) {
+            // Modalı göster
+            const myModal = new bootstrap.Modal(document.getElementById('aiModal'));
+            document.getElementById('aiSymbol').innerText = symbol;
+            document.getElementById('aiText').innerText = "Piyasa derinliği inceleniyor, veriler derleniyor...";
+            myModal.show();
+
+            // API'den analizi çek
+            try {
+                const res = await fetch(`${API_BASE}/ai-analysis/${symbol}`);
+                const data = await res.json();
+                document.getElementById('aiText').innerText = data.analysis;
+            } catch (error) {
+                document.getElementById('aiText').innerText = "Analiz motoruna ulaşılamadı. Lütfen backend servisinin çalıştığından emin olun.";
+            }
+        }
+    </script>
+</body>
+</html>
